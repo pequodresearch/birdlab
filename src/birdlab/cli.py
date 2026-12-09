@@ -1,0 +1,132 @@
+"""birdlab: draw birds that do not exist.
+
+  birdlab app                                        open the app in the browser
+  birdlab generate Athene -n 4                       four little owls
+  birdlab generate Merops --then Athene --at 0.6     bee-eater for 60% of the steps, then owl
+  birdlab generate Pavo --seed 31 --enlarge          a fixed seed, with 2048 px copies
+  birdlab generate none -n 4                         no label: the model draws whatever birds it likes
+  birdlab genera owl                                 list the genera (718), or those whose scientific or English name contains some text
+"""
+import argparse
+import random
+import re
+import time
+from pathlib import Path
+
+from . import __version__
+
+NOISE_HELP = ("shape of the starting noise as a spectral slope: 0 is normal, -1 gives softer birds in dense foliage, "
+              "+0.1 to +0.2 a little more contrast; outside -1 to +0.2 birds start to break (default 0)")
+
+
+def add_model(ap):
+    ap.add_argument("--model", type=Path, default=None, help="model folder (default: BIRDLAB_MODEL, then the cache)")
+
+
+def save(out, images, seed, label, start=0, suffix=""):
+    from PIL import Image
+    out.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for i, x in enumerate(images, start):
+        paths.append(out / f"{label}_seed{seed}_{i:02d}{suffix}.png")
+        Image.fromarray(x).save(paths[-1])
+    return paths
+
+
+def generate(a):
+    from .model import Birdlab
+    if not 1 <= a.n <= 100:
+        raise SystemExit("-n takes 1 to 100")
+    if a.then and not 0 < a.at < 1:
+        raise SystemExit("--at takes a share of the steps between 0 and 1")
+    lab = Birdlab(a.model)
+    free = a.genus.lower() == "none"
+    if free and a.then:
+        raise SystemExit("--then needs a genus to start from, not none")
+    try:
+        names = [] if free else [lab.genera[lab.index(g)] for g in ([a.genus, a.then] if a.then else [a.genus])]
+    except ValueError as e:
+        raise SystemExit(f"{e.args[0]}; see: birdlab genera")
+    seed = a.seed if a.seed is not None else random.randrange(100000)
+    label = "nobird" if free else "-".join(names) + (f"_at{a.at * 100:g}" if a.then else "")
+    began = time.time()
+    print(f"{a.n} x {'no label' if free else ', then '.join(map(lab.label, names))}; seed {seed}, on {lab.device}", flush=True)
+
+    def wrote(start, part):
+        save(a.out, part, seed, label, start)
+        print(f"{start + len(part)}/{a.n} birds after {time.time() - began:.0f} s", flush=True)
+
+    images = lab.generate(None if free else a.genus, a.then, a.at, a.n, seed, a.guidance, a.start_noise, a.steps, on_batch=wrote)
+    if a.enlarge:
+        save(a.out, lab.enlarge(images), seed, label, suffix="_2048")
+        print(f"enlarged after {time.time() - began:.0f} s", flush=True)
+    print("saved in", a.out.resolve())
+
+
+def genera(a):
+    import json
+    import sys
+    from .model import find_model, read_names
+    folder = find_model(a.model)
+    english, text = read_names(folder), a.text.lower().replace("-", " ")
+    found = [g for g in json.loads((folder / "genera.json").read_text())["genera"]
+             if a.text.lower() in g.lower() or any(w.startswith(text) for w in re.split(r"[^a-z]+", english.get(g, "").lower()))
+             or (" " in text and text in english.get(g, "").lower())]
+    if not found:
+        raise SystemExit(f"no genus matches {a.text!r}")
+    on, off = ("\x1b[3m", "\x1b[0m") if sys.stdout.isatty() else ("", "")
+    for g in sorted(found, key=lambda g: (english.get(g, "~"), g)):
+        print(f"{english[g]} {on}(g. {g}){off}" if g in english else g)
+
+
+def app(a):
+    from .app import launch
+    launch(a.model, a.out, a.port, not a.no_browser)
+
+
+def download(a):
+    from .model import find_model
+    print(f"The model is in {find_model(a.model)}")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="birdlab", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version", version=__version__)
+    sub = ap.add_subparsers(dest="command", required=True)
+
+    g = sub.add_parser("generate", help="draw birds and save them as PNG files")
+    g.add_argument("genus", help="genus name (Merops), or its English name if only one genus has it; find them with: birdlab genera TEXT. Or none, for no label: the model then draws whatever bird it likes, and --guidance has no effect")
+    g.add_argument("--then", metavar="GENUS", help="switch to a second genus part-way: the first sets pose and outline, the second face and feathers")
+    g.add_argument("--at", type=float, default=0.6, help="with --then: share of the steps given to the first genus (default 0.6)")
+    g.add_argument("-n", type=int, default=4, help="number of birds (default 4)")
+    g.add_argument("--seed", type=int, default=None, help="default: random, and printed")
+    g.add_argument("--guidance", type=float, default=1.5, help="how hard the genus is pushed; higher is clearer with less variety (default 1.5)")
+    g.add_argument("--start-noise", type=float, default=0.0, metavar="SLOPE", help=NOISE_HELP)
+    g.add_argument("--steps", type=int, default=250, help="sampling steps (default 250; fewer is faster and flatter)")
+    g.add_argument("--enlarge", action="store_true", help="also save 2048 px copies")
+    g.add_argument("--out", type=Path, default=Path("birds"), help="folder for the pictures (default ./birds)")
+    add_model(g)
+    g.set_defaults(run=generate)
+
+    w = sub.add_parser("app", help="open the app in the browser")
+    w.add_argument("--port", type=int, default=None)
+    w.add_argument("--no-browser", action="store_true", help="start the server without opening a browser window")
+    w.add_argument("--out", type=Path, default=Path("birds"), help="folder for the pictures (default ./birds)")
+    add_model(w)
+    w.set_defaults(run=app)
+
+    l = sub.add_parser("genera", help="list the genera the model knows")
+    l.add_argument("text", nargs="?", default="")
+    add_model(l)
+    l.set_defaults(run=genera)
+
+    d = sub.add_parser("download", help="fetch the model now, instead of on the first run")
+    add_model(d)
+    d.set_defaults(run=download)
+
+    a = ap.parse_args()
+    a.run(a)
+
+
+if __name__ == "__main__":
+    main()

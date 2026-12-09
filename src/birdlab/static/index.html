@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>birdlab — pioneering avian impossibilities</title>
+<meta name="description" content="Draw birds that do not exist with the birdlab diffusion model.">
+<link rel="icon" href="assets/favicon.svg">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#workspace">Skip to the controls</a>
+
+<div class="poster">
+  <header class="masthead paper">
+    <div class="mast-copy">
+      <h1 class="wordmark"><img src="assets/birdlab-wordmark.png" width="1650" height="435" alt="birdlab"></h1>
+      <p class="kicker">a <a href="https://pequodresearch.com/">pequod research</a> model</p>
+    </div>
+    <img class="mast-art" src="assets/birdlab-illustration.png" width="1008" height="693"
+         alt="A bird with outstretched wings inside a geometric compass.">
+  </header>
+
+  <div class="strap">
+    <p>pioneering avian impossibilities</p>
+  </div>
+
+  <p class="dev-banner" id="dev-banner" hidden>Development adapter: the pictures below are grey placeholders, not model results.</p>
+
+  <main class="workspace" id="workspace">
+    <form class="panel controls paper" id="controls" novalidate>
+      <h2>let's fly!</h2>
+      <p class="lede">What kind of bird are you looking for?</p>
+
+      <fieldset class="seg modes" aria-label="Kind of bird">
+        <label><input type="radio" name="mode" value="one" checked><span>Single Genus</span></label>
+        <label><input type="radio" name="mode" value="two"><span>Hybrid</span></label>
+        <label><input type="radio" name="mode" value="none"><span>Novel</span></label>
+        <label><input type="radio" name="mode" value="monster"><span>Monstrosity</span></label>
+      </fieldset>
+
+      <p class="note any" id="any-note" hidden>No genus is given: the model draws whatever bird it likes. Guidance does not apply.</p>
+      <p class="note any" id="monster-note" hidden>Everything is left to chance: two random genera, and a random switch point, guidance, starting noise and seed.</p>
+
+      <div class="birds" id="birds">
+        <div class="bird" id="bird-first">
+          <label for="genus" id="genus-label">Bird</label>
+          <div class="combo">
+            <input id="genus" role="combobox" aria-expanded="false" aria-controls="genus-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Type to search: owl, Merops…">
+            <button class="combo-arrow" type="button" tabindex="-1" aria-label="Show all birds"><svg viewBox="0 0 12 8" width="14" height="10" aria-hidden="true"><path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.4"/></svg></button>
+            <ul class="combo-list" id="genus-list" role="listbox" aria-label="Birds" hidden></ul>
+          </div>
+          <p class="hint" id="genus-hint" hidden>Choose a bird from the list.</p>
+          <figure class="preview" hidden>
+            <img alt="" width="256" height="256">
+            <figcaption></figcaption>
+          </figure>
+        </div>
+        <div class="bird" id="bird-second" hidden>
+          <label for="second">Then switch to…</label>
+          <div class="combo">
+            <input id="second" role="combobox" aria-expanded="false" aria-controls="second-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Type to search">
+            <button class="combo-arrow" type="button" tabindex="-1" aria-label="Show all birds"><svg viewBox="0 0 12 8" width="14" height="10" aria-hidden="true"><path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.4"/></svg></button>
+            <ul class="combo-list" id="second-list" role="listbox" aria-label="Birds" hidden></ul>
+          </div>
+          <p class="hint" id="second-hint" hidden>Choose a bird from the list.</p>
+          <figure class="preview" hidden>
+            <img alt="" width="256" height="256">
+            <figcaption></figcaption>
+          </figure>
+        </div>
+      </div>
+
+      <div class="field" id="switch-field" hidden>
+        <label for="switch">Hybrid mix <output id="switch-out">even</output></label>
+        <input id="switch" type="range" min="10" max="90" step="5" value="50">
+        <div class="scale ends" aria-hidden="true"><span>first bird</span><span>even</span><span>second bird</span></div>
+        <p class="note">Which bird the mix leans towards: the share of the drawing each one gets. The first bird sets pose and outline; the second sets face and feathers. <b>Default even.</b></p>
+        <div class="pair">
+          <button type="button" class="button small" id="swap"><svg viewBox="0 0 22 16" width="20" height="14" aria-hidden="true"><path d="M1 5h19M15 1l5 4-5 4M21 11H2M7 7l-5 4 5 4" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>Swap</button>
+          <button type="button" class="button small" id="mirror"><svg viewBox="0 0 22 16" width="20" height="14" aria-hidden="true"><path d="M11 0v16M8 3L1 8l7 5zM14 3l7 5-7 5z" fill="none" stroke="currentColor" stroke-width="2"/></svg>Mirror</button>
+        </div>
+        <p class="note">Swap exchanges the two birds. Mirror also flips the lean, so the same bird keeps the larger share.</p>
+      </div>
+
+      <div class="field" id="guidance-field">
+        <label for="guidance">Guidance <output id="guidance-out">1.5</output></label>
+        <input id="guidance" type="range" min="1" max="12" step="0.1" value="1.5">
+        <p class="note">How hard the kind of bird is pushed, from 1 to 12. Higher is clearer, with less variety; far up, birds look more like illustrations. <b>Default 1.5.</b></p>
+      </div>
+
+
+      <details class="advanced" id="advanced">
+        <summary>Advanced Options</summary>
+        <div class="field" id="noise-field">
+          <div class="spectrum-head">
+            <label for="slope-box">Starting Noise Power Spectrum:</label>
+            <div class="stepper small">
+              <input id="slope-box" type="number" min="-2" max="2" step="0.05" value="0" inputmode="decimal">
+              <button type="button" id="slope-up" tabindex="-1" aria-label="Raise by 0.05"><svg viewBox="0 0 12 8" width="12" height="8" aria-hidden="true"><path d="M1 7l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2.4"/></svg></button>
+              <button type="button" id="slope-down" tabindex="-1" aria-label="Lower by 0.05"><svg viewBox="0 0 12 8" width="12" height="8" aria-hidden="true"><path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.4"/></svg></button>
+            </div>
+          </div>
+          <div class="scale colours" aria-hidden="true"><span>violet</span><span>blue</span><span>white</span><span>pink</span><span>brown</span></div>
+          <input id="slope" type="range" min="-2" max="2" step="0.05" value="0" list="slope-marks" aria-label="Starting noise power spectrum, from violet at −2 to brown at +2">
+          <datalist id="slope-marks"><option value="-2"><option value="-1"><option value="0"><option value="1"><option value="2"></datalist>
+          <div class="scale values" aria-hidden="true"><span>−2</span><span>−1</span><span>0</span><span>+1</span><span>+2</span></div>
+          <div class="scale effects" aria-hidden="true"><span>soft, like −1</span><span>soft bird, leafy</span><span>normal</span><span>stark light</span><span>mostly blobs</span></div>
+          <p class="note">Above 0 the light turns hard, black and white. Low guidance loses the bird by about +0.5; guidance of 8 or more holds it to about +1.5. <b>Default 0 (white).</b></p>
+        </div>
+
+        <div class="row" id="seed-row">
+          <div class="field">
+            <label for="seed">Seed</label>
+            <input id="seed" type="number" min="0" max="2147483647" step="1" value="31" inputmode="numeric" disabled>
+          </div>
+          <label class="check"><input id="random-seed" type="checkbox" checked aria-label="Random seed"><span>Random</span></label>
+        </div>
+      </details>
+
+      <div class="actions">
+        <button class="generate" id="generate" type="submit" disabled>Generate</button>
+        <div class="stepper">
+          <input id="count" type="number" min="1" max="12" step="1" value="2" inputmode="numeric" aria-label="Number of birds to draw">
+          <button type="button" id="count-up" tabindex="-1" aria-label="One more bird"><svg viewBox="0 0 12 8" width="14" height="10" aria-hidden="true"><path d="M1 7l5-5 5 5" fill="none" stroke="currentColor" stroke-width="2.4"/></svg></button>
+          <button type="button" id="count-down" tabindex="-1" aria-label="One bird fewer"><svg viewBox="0 0 12 8" width="14" height="10" aria-hidden="true"><path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2.4"/></svg></button>
+        </div>
+        <button class="cancel" id="cancel" type="button" hidden>Cancel</button>
+      </div>
+
+      <div class="status" id="status" role="status" aria-live="polite">
+        <p id="status-text">Loading the model…</p>
+        <progress id="progress" max="1" value="0" hidden></progress>
+      </div>
+      <p class="error" id="error" role="alert" hidden></p>
+    </form>
+
+    <section class="panel viewer" aria-labelledby="viewer-title">
+      <h2 id="viewer-title">result</h2>
+      <div class="stage" id="stage">
+        <p class="empty" id="empty">Nothing drawn yet. Choose a bird and press Generate.</p>
+      </div>
+    </section>
+  </main>
+
+  <section class="panel history" aria-labelledby="history-title">
+    <div class="history-head">
+      <h2 id="history-title">this session</h2>
+      <p id="history-note">Runs from this visit appear here. Reloading the page clears the list.</p>
+    </div>
+    <ol class="runs" id="runs"></ol>
+  </section>
+
+  <footer class="foot paper">
+    <p>Non-commercial use only (CC BY-NC-SA 4.0). The small reference photos are real, by the observers credited under each.</p>
+  </footer>
+</div>
+
+<template id="result-template">
+  <figure class="result">
+    <div class="frame"><img alt=""></div>
+    <figcaption>
+      <p class="title"></p>
+      <dl class="settings"></dl>
+      <p class="repro">The same settings, seed and number of birds draw this bird again.</p>
+      <div class="result-actions">
+        <a class="button download" download>Download PNG</a>
+        <a class="button download-large" download hidden>Download 2048 px</a>
+        <button class="button make-large" type="button" hidden>Make 2048 px copy</button>
+        <button class="button reuse" type="button">Use these settings</button>
+        <button class="button pin" type="button"></button>
+      </div>
+    </figcaption>
+  </figure>
+</template>
+
+<script src="app.js" defer></script>
+</body>
+</html>

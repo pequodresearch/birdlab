@@ -1,0 +1,28 @@
+[project]
+name = "birdlab"
+version = "0.1.0"
+description = "Draw birds that do not exist: a 512 px genus-conditioned diffusion model with a browser app and a CLI"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "CC-BY-NC-SA-4.0" }
+dependencies = [
+    "torch>=2.2",
+    "diffusers>=0.30",
+    "huggingface_hub>=0.23",
+    "safetensors",
+    "pillow",
+    "numpy",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "accelerate",
+]
+
+[project.scripts]
+birdlab = "birdlab.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/birdlab"]
