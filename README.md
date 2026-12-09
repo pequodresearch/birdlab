@@ -6,14 +6,6 @@ Run it straight from the GitHub repo with one command and get cracking: we've ma
 
 BIRDLAB: Pioneering Avian Impossibilities.
 
-# birdlab
-
-Draw birds that do not exist. A small diffusion model, trained from scratch on bird photos, that draws a 512 px bird of
-any of 717 genera, or a bird that starts as one genus and finishes as another. It comes with an app that runs in your browser and a command line.
-
-It is a hobby research model, for non-commercial use only. The birds are invented: do not present them as photographs of
-real birds.
-
 ## Run it
 
 You need [uv](https://docs.astral.sh/uv/) (`brew install uv`). Nothing is installed permanently: uv keeps the code and
