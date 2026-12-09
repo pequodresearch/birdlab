@@ -1,8 +1,8 @@
 ![Pequod Research: BIRDLAB](docs/banner.png)
 
-Pequod Research is proud to announce BIRDLAB: our first image model. It's a class-conditional latent diffusion model that allows you to create entirely novel birds. Trained on over 100k images from the iNaturalist database, BIRDLAB isn't some mere fine-tuning of another model… it's made from scratch, all right here, in South Brooklyn, like the rest of the products you've come to trust from Pequod Research. And like the rest of our models, they are open source, open weight, and open to the public.
+Pequod Research is proud to announce BIRDLAB: our first image model. It's a class-conditional latent diffusion model that allows you to create entirely novel birds. Trained on over 100k images from the iNaturalist database, BIRDLAB isn't some mere fine-tuning of another model… it's made from scratch, all right here, in South Brooklyn, like the rest of the products you've come to trust from Pequod Research. And like the rest of our models, they are open weight and open to the public.
 
-Clone the github repo and get cracking: we've made a simple web-interface inference engine. Or dive deep and play around with the CLI.
+Run it straight from the GitHub repo with one command and get cracking: we've made a simple web-interface inference engine. Or dive deep and play around with the CLI.
 
 BIRDLAB: Pioneering Avian Impossibilities.
 
