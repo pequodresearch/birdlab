@@ -48,10 +48,18 @@ def model_cache():
     return cache_dir() / f"{NAME}-{MODEL_REVISION}"
 
 
+def complete(folder):
+    """True if the folder holds everything needed to draw. A download that was cut short leaves unet/ without its weights."""
+    folder = Path(folder)
+    return ((folder / "unet" / "config.json").is_file() and any((folder / "unet").glob("*.safetensors"))
+            and (folder / "model_config.json").is_file() and (folder / "genera.json").is_file())
+
+
 def find_model(path=None, say=print):
-    """Return the model folder, fetching it from Hugging Face into the cache if it is not on this computer."""
+    """Return the model folder, fetching it from Hugging Face into the cache if it is not on this computer.
+    An unfinished download in the cache is carried on, not used as it is."""
     for folder in (path, os.environ.get("BIRDLAB_MODEL"), model_cache()):
-        if folder and (Path(folder) / "unet").is_dir():
+        if folder and complete(folder):
             return Path(folder)
     if path:
         raise SystemExit(f"no model in {path}: expected a folder holding unet/, model_config.json and genera.json")
@@ -64,8 +72,8 @@ def find_model(path=None, say=print):
     dest = model_cache()
     say(f"The model is not on this computer yet: fetching {MODEL_REVISION} from huggingface.co/{repo} (about 1 GB, once) into {dest}")
     snapshot_download(repo_id=repo, revision=MODEL_REVISION, local_dir=dest, allow_patterns=MODEL_FILES)
-    if not (dest / "unet").is_dir():
-        raise SystemExit(f"the download from huggingface.co/{repo} finished without a unet/ folder in {dest}")
+    if not complete(dest):
+        raise SystemExit(f"the download from huggingface.co/{repo} finished without the whole model in {dest}")
     return dest
 
 

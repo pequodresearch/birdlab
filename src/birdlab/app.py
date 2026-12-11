@@ -205,7 +205,7 @@ def worker():
 def describe(job):
     r, ahead = job.request, 0
     if job.status == "queued":
-        ahead = sum(1 for j in jobs.values() if j.active and j.created < job.created)
+        ahead = sum(1 for j in list(jobs.values()) if j.active and j.created < job.created)  # a copy: other requests add runs
     images = [{"url": f"/api/jobs/{job.id}/images/{i}", "large": f"/api/jobs/{job.id}/images/{i}?size=2048" if i in job.large else None}
               for i in range(job.images)]
     return {"id": job.id, "status": job.status, "ahead": ahead, "progress": round(job.progress, 4), "images": images,
@@ -316,6 +316,8 @@ def enlarge(job_id: str, index: int):
     if not 0 <= index < job.images:
         raise HTTPException(404, "No such picture.")
     if index not in job.large:
+        if waiting.qsize() >= MAX_QUEUE + MAX_BIRDS:
+            raise HTTPException(429, "Too many pictures are waiting to be enlarged. Try again in a minute.")
         result = {"done": threading.Event()}
         waiting.put((job, index, result))
         if not result["done"].wait(600) or "error" in result:

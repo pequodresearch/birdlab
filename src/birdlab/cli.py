@@ -15,8 +15,9 @@ from pathlib import Path
 
 from . import __version__
 
-NOISE_HELP = ("shape of the starting noise as a spectral slope: 0 is normal, -1 gives softer birds in dense foliage, "
-              "+0.1 to +0.2 a little more contrast; outside -1 to +0.2 birds start to break (default 0)")
+NOISE_HELP = ("colour of the starting noise as a spectral slope, -2 (violet) to +2 (brown): 0 is normal (white), "
+              "-1 (blue) gives softer birds; above 0 the light turns hard, and at the default guidance the bird "
+              "is lost by about +0.5, while guidance of 8 or more holds it to about +1.5 (default 0)")
 
 
 def add_model(ap):
