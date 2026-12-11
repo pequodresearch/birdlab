@@ -6,6 +6,7 @@ It is looked for in this order: the path given, the BIRDLAB_MODEL environment va
 """
 import json
 import os
+import unicodedata
 import urllib.request
 from pathlib import Path
 
@@ -87,9 +88,19 @@ def pick_device():
     return "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
 
 
+def norm_text(s):
+    """Ascii-folded, punctuation-light form for matching English bird names with apostrophes, hyphens or accents."""
+    text = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii").lower()
+    text = text.replace("'", "").replace("\u2019", "").replace("-", " ")
+    return " ".join(text.split())
+
+
 def shape_noise(x, slope):
     """Tilt the spectrum of white starting noise: power goes as 1/f^slope, same random phases, same strength.
     0 leaves it alone; negative moves energy to fine grain, positive to large blobs."""
+    slope = float(slope)
+    if not -4.0 <= slope <= 4.0:
+        raise ValueError("start_noise must be between -4 and +4")
     if not slope:
         return x
     fy, fx = torch.fft.fftfreq(x.shape[-2]), torch.fft.fftfreq(x.shape[-1])
@@ -98,7 +109,7 @@ def shape_noise(x, slope):
     scale = f ** (-slope / 2)
     scale[0, 0] = 0.0
     y = torch.fft.ifft2(torch.fft.fft2(x) * scale).real
-    return y / y.flatten(1).std(1)[:, None, None, None]
+    return y / y.flatten(1).std(1)[:, None, None, None].clamp_min(1e-12)
 
 
 class Birdlab:
@@ -125,10 +136,15 @@ class Birdlab:
 
     def index(self, genus):
         """Position of a genus in the label list, from its scientific name or its English name if only one genus has it."""
-        want = genus.lower()
+        want = genus.strip().lower()
+        if not want:
+            raise ValueError("empty genus name")
         match = [i for i, g in enumerate(self.genera) if g.lower() == want]
         if not match:
             match = [i for i, g in enumerate(self.genera) if self.names.get(g, "").lower() == want.replace("-", " ")]
+            if not match:
+                want_norm = norm_text(want)
+                match = [i for i, g in enumerate(self.genera) if norm_text(self.names.get(g, "")) == want_norm]
             if len(match) > 1:
                 raise ValueError(f"{genus!r} is the name of {len(match)} genera ({', '.join(self.genera[i] for i in match)}); use one of those")
         if not match:
@@ -158,6 +174,8 @@ class Birdlab:
         """Draw n birds of `genus`. With `second`, the label changes to it after the share `at` of the steps.
         With genus None the model gets no label and draws whatever bird it likes; guidance then has no effect.
         Returns uint8 images, shape (n, 512, 512, 3). on_step(done, total) and on_batch(first_index, images) report progress."""
+        if not 1 <= steps <= self.sched.config.num_train_timesteps:
+            raise ValueError(f"steps must be between 1 and {self.sched.config.num_train_timesteps}")
         null_label = self.unet.config.num_class_embeds - 1
         first = null_label if genus is None else self.index(genus)
         later = self.index(second) if second else first
@@ -166,14 +184,15 @@ class Birdlab:
         change = round(at * steps) if second else steps
         gen = torch.Generator(device="cpu").manual_seed(seed)
         side, images, done = self.cfg["latent_side"], [], 0
-        cuda = self.device == "cuda"
+        cuda = torch.device(self.device).type == "cuda"
+        bf16 = cuda and torch.cuda.is_bf16_supported(including_emulation=False)
         for start in range(0, n, BATCH):
             size = min(BATCH, n - start)
             x = shape_noise(torch.randn(size, self.unet.config.in_channels, side, side, generator=gen), start_noise).to(self.device)
             null = torch.full((size,), null_label, device=self.device)
             for i, t in enumerate(self.sched.timesteps):
                 y = torch.full((size,), first if i < change else later, device=self.device)
-                with torch.autocast("cuda", dtype=torch.bfloat16, enabled=cuda and torch.cuda.is_bf16_supported()):
+                with torch.autocast("cuda", dtype=torch.bfloat16, enabled=bf16):
                     if free:
                         cond = uncond = self.unet(x, t.to(self.device), class_labels=null).sample
                     else:

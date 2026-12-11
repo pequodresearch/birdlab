@@ -11,6 +11,7 @@ Optional settings, from the environment:
   BIRDLAB_WEB_ADAPTER     real (default) or dev: dev draws labelled placeholders without loading the model,
                           for work on the page itself
 """
+import asyncio
 import atexit
 import json
 import os
@@ -22,6 +23,7 @@ import socket
 import tempfile
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Optional
 
@@ -42,6 +44,9 @@ HOST = os.environ.get("BIRDLAB_WEB_HOST", "127.0.0.1")
 LOCAL = HOST in ("127.0.0.1", "localhost", "::1")
 SAMPLER, IMAGE_SIZE = "DDIM, eta 1", 512
 GUIDANCE, NOISE, SWITCH = (1.0, 12.0), (-2.0, 2.0), (10, 90)
+MAX_HISTORY = 50
+DEV_GENERA = ["Ardea", "Athene", "Merops", "Pavo", "Pitta", "other"]
+DEV_NAMES = {"Ardea": "Great Herons", "Athene": "Little Owls", "Merops": "Bee eaters", "Pavo": "Peafowls", "Pitta": "Pittas"}
 
 
 class Cancelled(Exception):
@@ -67,21 +72,34 @@ class Engine:
         self.genera, self.names, self.credits, self.previews = [], {}, {}, None
 
     def load(self):
-        from .model import Birdlab, find_model, read_names
+        from .model import Birdlab, complete, find_model, model_cache, read_names
+        if ADAPTER != "real":
+            cand = Path(self.model or os.environ.get("BIRDLAB_MODEL") or model_cache())
+            if complete(cand):
+                self.genera = json.loads((cand / "genera.json").read_text())["genera"]
+                self.names = read_names(cand)
+                self.previews = cand / "previews"
+                credits = self.previews / "credits.json"
+                self.credits = json.loads(credits.read_text())["credits"] if credits.exists() else {}
+            else:
+                self.genera, self.names, self.credits, self.previews = list(DEV_GENERA), dict(DEV_NAMES), {}, None
+            self.ready = True
+            return
         folder = find_model(self.model)
         self.genera = json.loads((folder / "genera.json").read_text())["genera"]
         self.names = read_names(folder)
         self.previews = folder / "previews"
         credits = self.previews / "credits.json"
         self.credits = json.loads(credits.read_text())["credits"] if credits.exists() else {}
-        if ADAPTER == "real":
-            self.lab = Birdlab(folder)
+        self.lab = Birdlab(folder)
         self.ready = True
 
     def label(self, genus):
         if genus is None:
             return "Novel (no genus)"
-        return f"{self.names[genus]} (g. {genus})" if genus in self.names else "Other (rare genera, grouped under one label)"
+        if genus == "other":
+            return "Other (rare genera, grouped under one label)"
+        return f"{self.names[genus]} (g. {genus})" if genus in self.names else genus
 
     def run(self, job):
         from PIL import Image
@@ -106,10 +124,11 @@ class Engine:
                                    STEPS, on_step=step, on_batch=batch)
         if r.enlarge:
             job.status = "enlarging"
-            for i, x in enumerate(self.lab.enlarge(images, say=lambda *_: None)):
+            for i in range(len(images)):
                 if job.cancel:
                     raise Cancelled()
-                self.keep_large(job, i, x)
+                big = self.lab.enlarge(images[i:i + 1], say=lambda *_: None)[0]
+                self.keep_large(job, i, big)
 
     def keep_large(self, job, i, x):
         from PIL import Image
@@ -163,8 +182,37 @@ class Job:
 
 
 engine, jobs, waiting, lock = Engine(), {}, queue.Queue(), threading.Lock()
+enlarging, enlarge_errors = {}, {}
 scratch = None
 app = FastAPI(title="birdlab", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def check_origin(request: Request, call_next):
+    host_hdr = request.headers.get("host", "")
+    parsed_host = urllib.parse.urlsplit(f"//{host_hdr}")
+    if LOCAL and parsed_host.hostname not in ("127.0.0.1", "localhost", "::1"):
+        return JSONResponse({"detail": "Forbidden host."}, status_code=403)
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        sec_site = request.headers.get("sec-fetch-site")
+        if sec_site and sec_site not in ("same-origin", "none"):
+            return JSONResponse({"detail": "Cross-origin requests are not allowed."}, status_code=403)
+        origin = request.headers.get("origin")
+        if origin:
+            o = urllib.parse.urlsplit(origin)
+            o_port = o.port or (443 if o.scheme == "https" else 80)
+            h_port = parsed_host.port or (443 if o.scheme == "https" else 80)
+            if o.scheme not in ("http", "https") or o.hostname != parsed_host.hostname or o_port != h_port:
+                return JSONResponse({"detail": "Cross-origin requests are not allowed."}, status_code=403)
+    return await call_next(request)
+
+
+def _prune_old_jobs():
+    finished = sorted((j for j in jobs.values() if not j.active), key=lambda j: j.created)
+    while len(finished) > MAX_HISTORY:
+        old = finished.pop(0)
+        jobs.pop(old.id, None)
+        shutil.rmtree(old.folder, ignore_errors=True)
 
 
 def worker():
@@ -177,17 +225,24 @@ def worker():
     print("The model is ready.", flush=True)
     while True:
         job = waiting.get()
-        if isinstance(job, tuple):                 # (job, picture index, result): enlarge one finished picture
-            job, index, result = job
+        if isinstance(job, tuple):                 # (job, picture index): enlarge one finished picture
+            job, index = job
+            key = (job.id, index)
+            failed = False
             try:
                 engine.enlarge_one(job, index)
             except Exception as e:
                 print(f"Enlarging failed: {e!r}", flush=True)
-                result["error"] = True
-            result["done"].set()
+                failed = True
+            with lock:
+                if failed:
+                    enlarge_errors[key] = True
+                waiters = enlarging.pop(key, [])
+            for lp, ev in waiters:
+                lp.call_soon_threadsafe(ev.set)
             continue
         if job.cancel:
-            job.status, job.finished = "cancelled", time.time()
+            job.status, job.finished = "cancelled", job.finished or time.time()
             continue
         job.status, job.started = "running", time.time()
         try:
@@ -208,8 +263,9 @@ def describe(job):
         ahead = sum(1 for j in list(jobs.values()) if j.active and j.created < job.created)  # a copy: other requests add runs
     images = [{"url": f"/api/jobs/{job.id}/images/{i}", "large": f"/api/jobs/{job.id}/images/{i}?size=2048" if i in job.large else None}
               for i in range(job.images)]
+    secs = 0.0 if job.started is None else round((job.finished or time.time()) - job.started, 1)
     return {"id": job.id, "status": job.status, "ahead": ahead, "progress": round(job.progress, 4), "images": images,
-            "error": job.error, "seconds": round((job.finished or time.time()) - (job.started or time.time()), 1),
+            "error": job.error, "seconds": secs,
             "settings": {"genus": r.genus, "label": engine.label(r.genus), "second": r.second,
                          "second_label": engine.label(r.second) if r.second else None, "switch_at": r.switch_at if r.second else None,
                          "guidance": r.guidance if r.genus else None, "start_noise": r.start_noise, "seed": job.seed, "count": r.count,
@@ -263,12 +319,13 @@ def start(body: RunRequest, request: Request):
     client = request.client.host if request.client else "unknown"
     with lock:
         active = [j for j in jobs.values() if j.active]
-        if any(j.client == client for j in active):
+        if any(j.client == client and not j.cancel for j in active):
             raise HTTPException(429, "A run is already in progress. Wait for it to finish, or cancel it.")
-        if len(active) >= MAX_QUEUE:
+        if len(active) >= MAX_QUEUE + 1:
             raise HTTPException(429, "The queue is full right now. Try again in a minute.")
         job = Job(body, body.seed if body.seed is not None else random.randrange(100000), client)
         jobs[job.id] = job
+        _prune_old_jobs()
     waiting.put(job)
     return describe(job)
 
@@ -288,8 +345,13 @@ def status(job_id: str):
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel(job_id: str):
     job = find(job_id)
-    if job.active:
-        job.cancel = True
+    with lock:
+        if job.status == "queued":
+            job.cancel = True
+            job.status = "cancelled"
+            job.finished = time.time()
+        elif job.active:
+            job.cancel = True
     return describe(job)
 
 
@@ -308,19 +370,33 @@ def image(job_id: str, index: int, size: int = IMAGE_SIZE, download: int = 0):
 
 
 @app.post("/api/jobs/{job_id}/images/{index}/enlarge")
-def enlarge(job_id: str, index: int):
+async def enlarge(job_id: str, index: int):
     """Make the 2048 px copy of one finished picture. Waits its turn behind any run in progress."""
     job = find(job_id)
     if not (ENLARGE and ADAPTER == "real"):
         raise HTTPException(422, "Enlarging is not available here.")
     if not 0 <= index < job.images:
         raise HTTPException(404, "No such picture.")
-    if index not in job.large:
-        if waiting.qsize() >= MAX_QUEUE + MAX_BIRDS:
-            raise HTTPException(429, "Too many pictures are waiting to be enlarged. Try again in a minute.")
-        result = {"done": threading.Event()}
-        waiting.put((job, index, result))
-        if not result["done"].wait(600) or "error" in result:
+    key = (job.id, index)
+    ev = None
+    with lock:
+        if index not in job.large:
+            loop = asyncio.get_running_loop()
+            ev = asyncio.Event()
+            if key in enlarging:
+                enlarging[key].append((loop, ev))
+            else:
+                if waiting.qsize() >= MAX_QUEUE + MAX_BIRDS:
+                    raise HTTPException(429, "Too many pictures are waiting to be enlarged. Try again in a minute.")
+                enlarge_errors.pop(key, None)
+                enlarging[key] = [(loop, ev)]
+                waiting.put((job, index))
+    if ev is not None:
+        try:
+            await asyncio.wait_for(ev.wait(), timeout=600)
+        except asyncio.TimeoutError:
+            raise HTTPException(504, "Timed out waiting to enlarge the picture. Try again.")
+        if index not in job.large or enlarge_errors.get(key):
             raise HTTPException(500, "The picture could not be enlarged. Try again.")
     return {"large": f"/api/jobs/{job.id}/images/{index}?size=2048"}
 

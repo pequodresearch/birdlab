@@ -36,8 +36,21 @@ def save(out, images, seed, label, start=0, suffix=""):
 
 def generate(a):
     from .model import Birdlab
+    a.genus = a.genus.strip()
+    if a.then is not None:
+        a.then = a.then.strip()
+    if not a.genus:
+        raise SystemExit("genus cannot be empty; see: birdlab genera")
+    if a.then is not None and not a.then:
+        raise SystemExit("--then cannot be empty; see: birdlab genera")
     if not 1 <= a.n <= 100:
         raise SystemExit("-n takes 1 to 100")
+    if not 1 <= a.steps <= 1000:
+        raise SystemExit("--steps takes 1 to 1000")
+    if not -4.0 <= a.start_noise <= 4.0:
+        raise SystemExit("--start-noise takes a slope from -4 to +4")
+    if a.seed is not None and not 0 <= a.seed < 2 ** 63:
+        raise SystemExit("--seed takes a non-negative integer below 2^63")
     if a.then and not 0 < a.at < 1:
         raise SystemExit("--at takes a share of the steps between 0 and 1")
     lab = Birdlab(a.model)
@@ -67,12 +80,13 @@ def generate(a):
 def genera(a):
     import json
     import sys
-    from .model import find_model, read_names
+    from .model import find_model, norm_text, read_names
     folder = find_model(a.model)
-    english, text = read_names(folder), a.text.lower().replace("-", " ")
+    english, raw, text = read_names(folder), a.text.strip().lower(), norm_text(a.text)
     found = [g for g in json.loads((folder / "genera.json").read_text())["genera"]
-             if a.text.lower() in g.lower() or any(w.startswith(text) for w in re.split(r"[^a-z]+", english.get(g, "").lower()))
-             or (" " in text and text in english.get(g, "").lower())]
+             if not raw or raw in g.lower()
+             or any(w.startswith(text) for w in norm_text(english.get(g, "")).split())
+             or (" " in text and text in norm_text(english.get(g, "")))]
     if not found:
         raise SystemExit(f"no genus matches {a.text!r}")
     on, off = ("\x1b[3m", "\x1b[0m") if sys.stdout.isatty() else ("", "")
@@ -81,6 +95,8 @@ def genera(a):
 
 
 def app(a):
+    if a.port is not None and not 1 <= a.port <= 65535:
+        raise SystemExit("--port takes a port number from 1 to 65535")
     from .app import launch
     launch(a.model, a.out, a.port, not a.no_browser)
 

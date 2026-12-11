@@ -177,8 +177,12 @@ function showBird(field) {
   const caption = figure.querySelector("figcaption");
   caption.textContent = "";
   const species = document.createElement("i"); species.textContent = c.species;
-  const link = document.createElement("a"); link.href = c.url; link.textContent = "iNaturalist"; link.rel = "noopener"; link.target = "_blank";
-  caption.append(species, ` · photo by ${c.observer} · ${c.licence} · `, link);
+  if (typeof c.url === "string" && /^https?:\/\//i.test(c.url)) {
+    const link = document.createElement("a"); link.href = c.url; link.textContent = "iNaturalist"; link.rel = "noopener"; link.target = "_blank";
+    caption.append(species, ` · photo by ${c.observer} · ${c.licence} · `, link);
+  } else {
+    caption.append(species, ` · photo by ${c.observer} · ${c.licence} · iNaturalist`);
+  }
   figure.hidden = false;
 }
 
@@ -315,11 +319,14 @@ form.addEventListener("submit", async (e) => {
 const monsterNoise = (guidance) => [-1, guidance >= 4 ? 1 : 0.3];
 
 function monstrosity() {
-  const limits = state.config.limits, birds = state.config.genera.filter((g) => g.credit);
+  const limits = state.config.limits;
+  let birds = state.config.genera.filter((g) => g.credit);
+  if (birds.length < 2) birds = state.config.genera.filter((g) => g.id !== "other");
+  if (!birds.length) birds = state.config.genera;
   const between = ([min, max], step) => Number((Math.round((min + Math.random() * (max - min)) / step) * step).toFixed(2));
   const first = birds[Math.floor(Math.random() * birds.length)];
   let second = first;
-  while (second === first) second = birds[Math.floor(Math.random() * birds.length)];
+  if (birds.length > 1) while (second === first) second = birds[Math.floor(Math.random() * birds.length)];
   const guidance = between(limits.guidance, 0.1);
   return { genus: first.id, second: second.id, switch_at: between(limits.switch_at, 5), guidance,
     start_noise: between(monsterNoise(guidance), 0.05), seed: Math.floor(Math.random() * 100000),
@@ -328,21 +335,33 @@ function monstrosity() {
 
 $("cancel").addEventListener("click", async () => {
   if (!state.job) return;
+  const j = state.job;
+  j.cancelling = true;
   $("cancel").disabled = true;
   $("status-text").textContent = "Cancelling…";
-  try { await api(`/api/jobs/${state.job.id}/cancel`, { method: "POST" }); } catch (err) { showError(err.message); }
+  try {
+    await api(`/api/jobs/${j.id}/cancel`, { method: "POST" });
+  } catch (err) {
+    j.cancelling = false;
+    if (state.job === j) $("cancel").disabled = false;
+    showError(err.message);
+  }
 });
 
 async function poll() {
-  if (!state.job) return;
+  if (!state.job || state.job.polling) return;
+  const id = state.job.id;
+  state.job.polling = true;
   try {
-    const job = await api(`/api/jobs/${state.job.id}`);
-    if (state.job) { state.job.misses = 0; update(job); }
+    const job = await api(`/api/jobs/${id}`);
+    if (state.job && state.job.id === id) { state.job.misses = 0; update(job); }
   } catch (err) {
-    if (state.job && ++state.job.misses >= 4) {   // the server stopped answering: give up, keep the settings
+    if (state.job && state.job.id === id && ++state.job.misses >= 4) {   // the server stopped answering: give up, keep the settings
       stop(`Stopped. ${state.job.shown ? "The birds already drawn are kept below. " : ""}Your settings are unchanged.`);
       showError(err.message);
     }
+  } finally {
+    if (state.job && state.job.id === id) state.job.polling = false;
   }
 }
 
@@ -365,7 +384,9 @@ function update(job) {
     j.run.images = job.images; j.run.status = job.status;
     if (large) { renderRuns(); renderStage(); }
   }
-  if (job.status === "queued") {
+  if (j.cancelling && (job.status === "queued" || job.status === "running" || job.status === "enlarging")) {
+    $("status-text").textContent = "Cancelling…";
+  } else if (job.status === "queued") {
     bar.hidden = true;
     $("status-text").textContent = job.ahead ? `Waiting: ${job.ahead} run${job.ahead > 1 ? "s" : ""} ahead of yours.` : "Waiting to start…";
   } else if (job.status === "running") {
